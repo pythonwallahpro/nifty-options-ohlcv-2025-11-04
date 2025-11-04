@@ -1,0 +1,12 @@
+{
+  "token": "47878",
+  "symbol": "NIFTY04NOV2527800CE",
+  "expiry": "04NOV2025",
+  "strike": 2780000,
+  "option_type": "CE",
+  "start_date": "2025-10-24",
+  "end_date": "2025-11-04",
+  "total_records": 1443,
+  "downloaded_at": "2025-11-04T22:23:24.876338",
+  "interval": "ONE_MINUTE"
+}

@@ -1,0 +1,12 @@
+{
+  "token": "47667",
+  "symbol": "NIFTY04NOV2525700PE",
+  "expiry": "04NOV2025",
+  "strike": 2570000,
+  "option_type": "PE",
+  "start_date": "2025-10-13",
+  "end_date": "2025-11-04",
+  "total_records": 4583,
+  "downloaded_at": "2025-11-04T22:15:05.409538",
+  "interval": "ONE_MINUTE"
+}
