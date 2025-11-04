@@ -13,6 +13,16 @@
       code { background: #f6f8fa; padding: .15rem .3rem; border-radius: .25rem; }
       pre { background: #f6f8fa; padding: 1rem; border-radius: .5rem; overflow-x: auto; }
       ul { line-height: 1.7; }
+      .controls { display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); gap: .75rem; align-items: end; margin: 1rem 0 1.25rem; }
+      .controls label { display: block; font-size: .9rem; color: #333; margin-bottom: .25rem; }
+      .controls input, .controls select, .controls button { width: 100%; padding: .45rem .5rem; border: 1px solid #ccc; border-radius: .35rem; }
+      .controls button { background: #0d6efd; color: #fff; cursor: pointer; }
+      .controls .wide { grid-column: span 2; }
+      #chart { width: 100%; height: 540px; }
+      @media (max-width: 800px) {
+        .controls { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+        #chart { height: 420px; }
+      }
     </style>
   </head>
   <body>
@@ -52,7 +62,179 @@
 df = pd.read_feather("NIFTY_2025-11-04_ohlcv.feather")
 print(df.head())</code></pre>
 
+      <h2>Interactive Candlestick</h2>
+      <div class="controls" id="controls">
+        <div>
+          <label for="opt">Option Type</label>
+          <select id="opt">
+            <option value="CE">CE</option>
+            <option value="PE">PE</option>
+          </select>
+        </div>
+        <div>
+          <label for="strike">Strike</label>
+          <select id="strike"></select>
+        </div>
+        <div class="wide">
+          <label for="start">Start (local)</label>
+          <input id="start" type="datetime-local" />
+        </div>
+        <div class="wide">
+          <label for="end">End (local)</label>
+          <input id="end" type="datetime-local" />
+        </div>
+        <div>
+          <button id="apply">Apply</button>
+        </div>
+        <div>
+          <button id="reset">Reset</button>
+        </div>
+      </div>
+
+      <div id="chart"></div>
+
       <p class="muted">Hosted via GitHub Pages from the <code>docs/</code> folder.</p>
     </div>
+
+    <script src="https://cdn.plot.ly/plotly-2.32.0.min.js"></script>
+    <script type="module">
+      import { tableFromIPC } from 'https://cdn.jsdelivr.net/npm/apache-arrow@14.0.2/+esm';
+
+      const FEATHER_PATH = 'NIFTY_2025-11-04_ohlcv.feather';
+      const state = { table: null, data: null, meta: { strikesByOpt: {} } };
+
+      async function loadFeather() {
+        const resp = await fetch(FEATHER_PATH);
+        if (!resp.ok) throw new Error(`Failed to fetch feather: ${resp.status}`);
+        const buf = await resp.arrayBuffer();
+        const table = tableFromIPC(new Uint8Array(buf));
+        state.table = table;
+        // Convert Arrow Table to array of objects for simpler filtering
+        const cols = {};
+        for (const col of table.schema.fields) cols[col.name] = table.getColumn(col.name);
+        const n = table.numRows;
+        const out = new Array(n);
+        for (let i = 0; i < n; i++) {
+          out[i] = {
+            index: cols.index?.get(i),
+            expiry: cols.expiry?.get(i),
+            option_type: cols.option_type?.get(i),
+            strike: Number(cols.strike?.get(i)),
+            // Arrow JS returns Date for timestamp; ensure JS Date
+            datetime: new Date(cols.datetime?.get(i)),
+            open: Number(cols.open?.get(i)),
+            high: Number(cols.high?.get(i)),
+            low: Number(cols.low?.get(i)),
+            close: Number(cols.close?.get(i)),
+            volume: Number(cols.volume?.get(i)),
+            token: cols.token?.get(i),
+            symbol: cols.symbol?.get(i),
+            interval: cols.interval?.get(i),
+          };
+        }
+        state.data = out;
+        buildControls(out);
+        draw();
+      }
+
+      function buildControls(rows) {
+        const strikesByOpt = rows.reduce((acc, r) => {
+          const k = r.option_type || 'CE';
+          if (!acc[k]) acc[k] = new Set();
+          if (!Number.isNaN(r.strike)) acc[k].add(r.strike);
+          return acc;
+        }, {});
+        state.meta.strikesByOpt = {
+          CE: Array.from(strikesByOpt.CE || []).sort((a,b)=>a-b),
+          PE: Array.from(strikesByOpt.PE || []).sort((a,b)=>a-b),
+        };
+        const optSel = document.getElementById('opt');
+        const strikeSel = document.getElementById('strike');
+        const start = document.getElementById('start');
+        const end = document.getElementById('end');
+
+        function populateStrikes() {
+          const opt = optSel.value || 'CE';
+          const strikes = state.meta.strikesByOpt[opt] || [];
+          strikeSel.innerHTML = '';
+          for (const s of strikes) {
+            const o = document.createElement('option');
+            o.value = String(s); o.textContent = String(s);
+            strikeSel.appendChild(o);
+          }
+        }
+
+        optSel.addEventListener('change', () => { populateStrikes(); draw(); });
+        strikeSel.addEventListener('change', () => draw());
+        document.getElementById('apply').addEventListener('click', () => draw());
+        document.getElementById('reset').addEventListener('click', () => {
+          start.value = '';
+          end.value = '';
+          draw();
+        });
+
+        // Defaults
+        populateStrikes();
+        const strikes = state.meta.strikesByOpt[optSel.value] || [];
+        if (strikes.length) strikeSel.value = String(strikes[Math.floor(strikes.length/2)]);
+        // Set initial range to full
+        const times = rows.map(r=>r.datetime.getTime()).filter(Number.isFinite);
+        if (times.length) {
+          const minT = new Date(Math.min(...times));
+          const maxT = new Date(Math.max(...times));
+          // Leave inputs blank by default; users can set to filter
+        }
+      }
+
+      function draw() {
+        if (!state.data) return;
+        const opt = document.getElementById('opt').value || 'CE';
+        const strike = Number(document.getElementById('strike').value);
+        const startVal = document.getElementById('start').value;
+        const endVal = document.getElementById('end').value;
+        const startT = startVal ? new Date(startVal).getTime() : -Infinity;
+        const endT = endVal ? new Date(endVal).getTime() : Infinity;
+
+        const rows = state.data.filter(r =>
+          r.option_type === opt && r.strike === strike &&
+          Number.isFinite(r.datetime?.getTime()) &&
+          r.datetime.getTime() >= startT && r.datetime.getTime() <= endT
+        );
+
+        rows.sort((a,b)=>a.datetime - b.datetime);
+        const x = rows.map(r=>r.datetime);
+        const open = rows.map(r=>r.open);
+        const high = rows.map(r=>r.high);
+        const low = rows.map(r=>r.low);
+        const close = rows.map(r=>r.close);
+
+        const trace = {
+          type: 'candlestick',
+          x, open, high, low, close,
+          increasing: { line: { color: '#16a34a' } },
+          decreasing: { line: { color: '#dc2626' } },
+          hoverinfo: 'x+y',
+          name: `${opt} ${strike}`,
+        };
+        const layout = {
+          title: `${opt} ${strike} — NIFTY 2025-11-04`,
+          dragmode: 'pan',
+          xaxis: { rangeslider: { visible: false } },
+          yaxis: { fixedrange: false },
+          margin: { t: 40, r: 10, b: 40, l: 50 },
+          paper_bgcolor: '#fff', plot_bgcolor: '#fff',
+          autosize: true,
+        };
+        const config = { responsive: true, displaylogo: false, modeBarButtonsToRemove: ['lasso2d','select2d'] };
+        Plotly.newPlot('chart', [trace], layout, config);
+        window.addEventListener('resize', () => Plotly.Plots.resize('chart'));
+      }
+
+      loadFeather().catch(err => {
+        console.error(err);
+        const el = document.getElementById('chart');
+        if (el) el.innerHTML = `<p style="color:#b91c1c">Failed to load data: ${err.message}</p>`;
+      });
+    </script>
   </body>
 </html>
